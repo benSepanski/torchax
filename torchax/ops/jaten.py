@@ -1263,9 +1263,6 @@ def _aten__native_batch_norm_legit(
     saved_mean = jnp.squeeze(mean, reduction_dims)
     var = jnp.var(input, axis=reduction_dims)
     rstd = jax.lax.rsqrt(var.reshape(reshape_dims) + eps)
-    # Update running statistics using momentum
-    running_mean = (1 - momentum) * running_mean + momentum * saved_mean
-    running_var = (1 - momentum) * running_var + momentum * var
     saved_rstd = jnp.squeeze(rstd, reduction_dims)
   else:
     rstd = jax.lax.rsqrt(running_var.reshape(reshape_dims) + eps)
@@ -3780,7 +3777,12 @@ def _aten_allclose(input, other, rtol=1e-05, atol=1e-08, equal_nan=False):
   return jnp.allclose(input, other, rtol, atol, equal_nan)
 
 
-@op(torch.ops.aten.native_batch_norm)
+@op(
+  torch.ops.aten.native_batch_norm,
+  is_jax_function=False,
+  is_view_op=True,
+  needs_env=True,
+)
 def _aten_native_batch_norm(
   input,
   weight,
@@ -3790,31 +3792,37 @@ def _aten_native_batch_norm(
   training=False,
   momentum=0.1,
   eps=1e-5,
+  env=None,
 ):
-  if running_mean is None:
-    running_mean = jnp.zeros(
-      input.shape[1], dtype=input.dtype
-    )  # Initialize running mean if None
-  if running_var is None:
-    running_var = jnp.ones(
-      input.shape[1], dtype=input.dtype
-    )  # Initialize running variance if None
+  x, weight, bias, mean, var = env.t2j_iso(
+    env.v2t_iso((input, weight, bias, running_mean, running_var))
+  )
 
-  if training:
-    return _aten__native_batch_norm_legit(
-      input,
-      weight,
-      bias,
-      running_mean,
-      running_var,
-      training,
-      momentum,
-      eps,
+  if not training:
+    # Fall back to identity statistics if there are none to use.
+    if mean is None:
+      mean = jnp.zeros(x.shape[1], dtype=x.dtype)
+    if var is None:
+      var = jnp.ones(x.shape[1], dtype=x.dtype)
+    return env.j2t_iso(
+      _aten__native_batch_norm_legit_no_training(
+        x, weight, bias, mean, var, momentum, eps
+      )
     )
-  else:
-    return _aten__native_batch_norm_legit_no_training(
-      input, weight, bias, running_mean, running_var, momentum, eps
-    )
+
+  # Like PyTorch, update the running statistics in place. The running variance
+  # uses the unbiased estimate, unlike the variance used for normalization.
+  reduction_dims = [0, *range(2, x.ndim)]
+  if running_mean is not None:
+    batch_mean = jnp.mean(x, axis=reduction_dims, dtype=mean.dtype)
+    running_mean.copy_(env.j2t_iso((1 - momentum) * mean + momentum * batch_mean))
+  if running_var is not None:
+    batch_var = jnp.var(x, axis=reduction_dims, dtype=var.dtype, ddof=1)
+    running_var.copy_(env.j2t_iso((1 - momentum) * var + momentum * batch_var))
+
+  return env.j2t_iso(
+    _aten__native_batch_norm_legit(x, weight, bias, mean, var, training, momentum, eps)
+  )
 
 
 @op(torch.ops.aten.normal, needs_env=True)

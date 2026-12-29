@@ -16,6 +16,7 @@ import unittest
 
 import torch
 
+import torchax
 from torchax import interop
 
 
@@ -63,6 +64,30 @@ class JittableModuleTest(unittest.TestCase):
     )
 
     assert torch.equal(output, expected_output)
+
+  def test_functional_call_updates_batch_norm_buffers(self):
+    env = torchax.default_env()
+    expected = torch.nn.BatchNorm2d(3)
+    x = torch.randn(8, 3, 4, 4) * 2 + 5
+    expected(x)
+
+    with env:
+      jittable_module = interop.JittableModule(torch.nn.BatchNorm2d(3).to("jax"))
+
+      @interop.jax_jit
+      def step(params, buffers, x):
+        out = jittable_module.functional_call("forward", params, buffers, x)
+        return out, buffers
+
+      _, buffers = step(jittable_module.params, jittable_module.buffers, x.to("jax"))
+
+    for name in ("running_mean", "running_var"):
+      torch.testing.assert_close(
+        env.j2t_copy(buffers[name].jax()),
+        getattr(expected, name),
+        atol=1e-5,
+        rtol=1e-5,
+      )
 
 
 if __name__ == "__main__":

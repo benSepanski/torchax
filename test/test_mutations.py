@@ -66,6 +66,55 @@ class TestMutations(TestCase):
       )
       torch.testing.assert_close(x.cpu(), expected)
 
+  def test_batch_norm_updates_running_stats(self):
+    for bn_cls, shape in (
+      (torch.nn.BatchNorm1d, (8, 3)),
+      (torch.nn.BatchNorm2d, (8, 3, 4, 4)),
+      (torch.nn.BatchNorm3d, (8, 3, 2, 4, 4)),
+    ):
+      with self.subTest(bn_cls.__name__):
+        expected, actual = bn_cls(3, momentum=0.3), bn_cls(3, momentum=0.3)
+        with self.env:
+          actual.to("jax")
+        for _ in range(2):
+          x = torch.randn(shape) * 2 + 5
+          expected(x)
+          with self.env:
+            actual(x.to("jax"))
+        self._assert_same_buffers(actual, expected)
+
+        # Evaluation uses the running statistics and leaves them unchanged.
+        x = torch.randn(shape)
+        expected_out = expected.eval()(x)
+        with self.env:
+          actual_out = actual.eval()(x.to("jax"))
+        torch.testing.assert_close(
+          self.env.j2t_copy(actual_out.jax()), expected_out, atol=1e-5, rtol=1e-5
+        )
+        self._assert_same_buffers(actual, expected)
+
+  def test_batch_norm_without_running_stats(self):
+    bn = torch.nn.BatchNorm2d(3, track_running_stats=False)
+    x = torch.randn(8, 3, 4, 4)
+    expected = bn(x)
+    with self.env:
+      actual = bn.to("jax")(x.to("jax"))
+    torch.testing.assert_close(
+      self.env.j2t_copy(actual.jax()), expected, atol=1e-5, rtol=1e-5
+    )
+
+  def _assert_same_buffers(self, actual, expected):
+    expected_buffers = dict(expected.named_buffers())
+    for name, buffer in actual.named_buffers():
+      torch.testing.assert_close(
+        self.env.j2t_copy(buffer.jax()),
+        expected_buffers[name],
+        atol=1e-5,
+        rtol=1e-5,
+        check_dtype=False,
+        msg=name,
+      )
+
 
 if __name__ == "__main__":
   unittest.main()
