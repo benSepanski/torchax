@@ -182,6 +182,8 @@ You can save and load your training state using `torchax.save_checkpoint` and `t
 The state can be a dictionary containing the model's weights, optimizer state, and any other relevant
 information.
 
+These functions need `flax`, which you can install with `pip install "torchax[flax]"`.
+
 ```python
 import torchax
 import torch

@@ -58,6 +58,8 @@ cpu = ["jax[cpu]>=0.6.2", "jax[cpu]"]
 tpu = ["jax[cpu]>=0.6.2", "jax[tpu]"]
 cuda = ["jax[cpu]>=0.6.2", "jax[cuda12]"]
 odml = ["jax[cpu]>=0.6.2", "jax[cpu]"]
+# Needed by torchax.save_checkpoint and torchax.load_checkpoint.
+flax = ["flax>=0.10.6"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["torchax"]
